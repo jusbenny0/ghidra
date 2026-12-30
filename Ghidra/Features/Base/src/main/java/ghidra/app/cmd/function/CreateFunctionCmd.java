@@ -331,29 +331,36 @@ public class CreateFunctionCmd extends BackgroundCommand<Program> {
 		// get the function body JUST by following flow
 		body = (body == null ? getFunctionBody(program, entry, false, monitor) : body);
 
-		Map<Function, AddressSetView> bodyChangeMap = new HashMap<>();
-		body = subtractBodyFromExisting(program, entry, body, bodyChangeMap, monitor);
-
-		return createFunction(nameSpace, funcName, entry, body, nameSource, bodyChangeMap, monitor);
+		Map<Function, AddressSetView> bodyChangeMap = new LinkedHashMap<>();
+		boolean created = false;
+		try {
+			body = subtractBodyFromExisting(program, entry, body, bodyChangeMap, monitor);
+			created = createFunction(nameSpace, funcName, entry, body, nameSource, monitor);
+		}
+		finally {
+			if (!created) {
+				restoreOriginalBodies(bodyChangeMap);
+			}
+		}
+		return created;
 	}
 
 	/**
-	 * create the function, undoing any changes to other functions bodies if the function creation fails
+	 * create the function
 	 *
 	 * @param nameSpace - functions namespace
 	 * @param funcName - functions name
 	 * @param entry - entry point of function
 	 * @param body - body of function
 	 * @param nameSource - source of the name
-	 * @param bodyChangeMap - change map to restore other affected functions bodies if this fails
 	 * @param monitor task monitor
 	 * @return true if function created
 	 * @throws OverlappingFunctionException if functions overlaps with existing function
 	 * @throws InvalidInputException if function name has bad chars
 	 */
 	private boolean createFunction(Namespace nameSpace, String funcName, Address entry,
-			AddressSetView body, SourceType nameSource, Map<Function, AddressSetView> bodyChangeMap,
-			TaskMonitor monitor) throws OverlappingFunctionException, InvalidInputException {
+			AddressSetView body, SourceType nameSource, TaskMonitor monitor)
+			throws OverlappingFunctionException, InvalidInputException {
 
 		Listing listing = program.getListing();
 
@@ -418,7 +425,8 @@ public class CreateFunctionCmd extends BackgroundCommand<Program> {
 				// function found is possibly existing function
 				continue;
 			}
-			AddressSetView overlapFuncBody = overlapFunc.getBody();
+			AddressSetView originalBody = overlapFunc.getBody();
+			AddressSetView overlapFuncBody = originalBody;
 			// catch functions that are place-holders for a function yet to be disassembled
 			if (overlapFuncBody.getNumAddresses() == 1) {
 				overlapFuncBody = getFunctionBody(program, overlapEntryPoint, false, monitor);
@@ -444,7 +452,7 @@ public class CreateFunctionCmd extends BackgroundCommand<Program> {
 			try {
 				if (!overlapFuncBody.equals(newOverlapFuncBody)) {
 					overlapFunc.setBody(newOverlapFuncBody); // set overlap body with new function body addresses removed
-					bodyChangeMap.put(overlapFunc, overlapFuncBody); // save old overlap body
+					bodyChangeMap.put(overlapFunc, originalBody); // save old overlap body
 				}
 				overlapFuncBody = newOverlapFuncBody;
 			}
@@ -517,12 +525,15 @@ public class CreateFunctionCmd extends BackgroundCommand<Program> {
 	}
 
 	/**
-	 * using the body map revert any changes made to function bodies
+	 * using the body map revert any changes made to function bodies, last change first since
+	 * a later change may have moved a function into addresses freed by an earlier one
 	 *
-	 * @param bodyChangeMap map of functions to original bodies
+	 * @param bodyChangeMap map of functions to original bodies, in the order they were changed
 	 */
 	private static void restoreOriginalBodies(Map<Function, AddressSetView> bodyChangeMap) {
-		Set<Map.Entry<Function, AddressSetView>> entries = bodyChangeMap.entrySet();
+		List<Map.Entry<Function, AddressSetView>> entries =
+			new ArrayList<>(bodyChangeMap.entrySet());
+		Collections.reverse(entries);
 		for (Entry<Function, AddressSetView> entry : entries) {
 			try {
 				entry.getKey().setBody(entry.getValue());
@@ -687,7 +698,7 @@ public class CreateFunctionCmd extends BackgroundCommand<Program> {
 		}
 		catch (OverlappingFunctionException e) {
 
-			Map<Function, AddressSetView> bodyChangeMap = new HashMap<>();
+			Map<Function, AddressSetView> bodyChangeMap = new LinkedHashMap<>();
 			try {
 				newBody = subtractBodyFromExisting(program, entry, newBody, bodyChangeMap, monitor);
 

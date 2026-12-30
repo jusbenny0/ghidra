@@ -24,7 +24,7 @@ import generic.test.AbstractGenericTest;
 import ghidra.program.database.ProgramBuilder;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.*;
-import ghidra.program.model.symbol.SourceType;
+import ghidra.program.model.symbol.*;
 
 /**
  * Test for the {@link CreateMultipleFunctionsCmd}.
@@ -235,6 +235,73 @@ public class CreateFunctionCmdTest extends AbstractGenericTest {
 		assertEquals("Created function body length", 4, func1003.getBody().getNumAddresses());
 
 		program.endTransaction(transactionID, true);
+	}
+
+	@Test
+	public void testFailedCreateRestoresOverlappedBody() throws Exception {
+		int transactionID = program.startTransaction("Perform the TEST");
+
+		CreateFunctionCmd createCmd = new CreateFunctionCmd(addr(0x1000));
+		createCmd.applyTo(program);
+
+		Function func1000 = func(addr(0x1000));
+		AddressSetView originalBody = func1000.getBody();
+
+		// a function can't be created in a namespace which is inside another function
+		SymbolTable symbolTable = program.getSymbolTable();
+		Namespace namespace =
+			symbolTable.createNameSpace(func1000, "override", SourceType.USER_DEFINED);
+		symbolTable.createLabel(addr(0x1003), "case_0", namespace, SourceType.USER_DEFINED);
+
+		createCmd = new CreateFunctionCmd(addr(0x1003));
+		boolean result = createCmd.applyTo(program);
+
+		assertFalse("Create Function", result);
+		assertNull("No function at 1003", func(addr(0x1003)));
+		assertEquals("Original function body", originalBody, func1000.getBody());
+
+		// a one byte placeholder function must get back its one byte, not its computed body
+		builder.setBytes("0x1100", "90 90 eb fd"); // NOP, NOP, JMP 0x1101
+		builder.disassemble("0x1100", 4);
+		Function placeholder = program.getFunctionManager()
+				.createFunction(null, addr(0x1102), new AddressSet(addr(0x1102)),
+					SourceType.USER_DEFINED);
+
+		createCmd = new CreateFunctionCmd("bad name", addr(0x1100),
+			new AddressSet(addr(0x1100), addr(0x1103)), SourceType.USER_DEFINED);
+		result = createCmd.applyTo(program);
+
+		program.endTransaction(transactionID, true);
+
+		assertFalse("Create Function with invalid name", result);
+		assertEquals("Placeholder body", new AddressSet(addr(0x1102)), placeholder.getBody());
+	}
+
+	@Test
+	public void testFailedCreateRestoresSeveralBodies() throws Exception {
+		int transactionID = program.startTransaction("Perform the TEST");
+
+		// NOP, NOP, NOP, JZ 0x1202, RET
+		builder.setBytes("0x1200", "90 90 90 74 fd c3");
+		builder.disassemble("0x1200", 6);
+		FunctionManager functionMgr = program.getFunctionManager();
+		AddressSet firstBody = new AddressSet(addr(0x1200), addr(0x1202));
+		firstBody.add(addr(0x1204), addr(0x1205));
+		Function first = functionMgr.createFunction(null, addr(0x1200), firstBody,
+			SourceType.USER_DEFINED);
+		// computed body of this placeholder reaches into addresses taken from the first function
+		Function placeholder = functionMgr.createFunction(null, addr(0x1203),
+			new AddressSet(addr(0x1203)), SourceType.USER_DEFINED);
+
+		CreateFunctionCmd createCmd = new CreateFunctionCmd("bad name", addr(0x1201),
+			new AddressSet(addr(0x1201), addr(0x1205)), SourceType.USER_DEFINED);
+		boolean result = createCmd.applyTo(program);
+
+		program.endTransaction(transactionID, true);
+
+		assertFalse("Create Function with invalid name", result);
+		assertEquals("Placeholder body", new AddressSet(addr(0x1203)), placeholder.getBody());
+		assertEquals("First function body", firstBody, first.getBody());
 	}
 
 	@Test
