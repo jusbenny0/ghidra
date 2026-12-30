@@ -1574,12 +1574,15 @@ PcodeOp *Funcdata::cseElimination(PcodeOp *op1,PcodeOp *op2)
       opInsertEnd(replace,common);
     }
   }
+  Varnode *outvn = replace->getOut();	// Takes over all reads, so it must consume the bits of both outputs
   if (replace != op1) {
-    totalReplace(op1->getOut(),replace->getOut());
+    outvn->setConsume(outvn->getConsume() | op1->getOut()->getConsume());
+    totalReplace(op1->getOut(),outvn);
     opDestroy(op1);
   }
   if (replace != op2) {
-    totalReplace(op2->getOut(),replace->getOut());
+    outvn->setConsume(outvn->getConsume() | op2->getOut()->getConsume());
+    totalReplace(op2->getOut(),outvn);
     opDestroy(op2);
   }
   return replace;
