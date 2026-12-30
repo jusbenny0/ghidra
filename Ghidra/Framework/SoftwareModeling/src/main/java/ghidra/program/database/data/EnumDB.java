@@ -280,11 +280,14 @@ class EnumDB extends DataTypeDB implements Enum {
 
 	@Override
 	public DataType copy(DataTypeManager dtm) {
-		EnumDataType enumDataType =
-			new EnumDataType(getCategoryPath(), getName(), getLength(), dtm);
-		enumDataType.setDescription(getDescription());
-		enumDataType.replaceWith(this);
-		return enumDataType;
+		// hold the lock so entries can't be removed while they are being read
+		try (Closeable _ = lock.read()) {
+			EnumDataType enumDataType =
+				new EnumDataType(getCategoryPath(), getName(), getLength(), dtm);
+			enumDataType.setDescription(getDescription());
+			enumDataType.replaceWith(this);
+			return enumDataType;
+		}
 	}
 
 	@Override
@@ -292,12 +295,14 @@ class EnumDB extends DataTypeDB implements Enum {
 		if (dtm == getDataTypeManager()) {
 			return this;
 		}
-		EnumDataType enumDataType =
-			new EnumDataType(getCategoryPath(), getName(), getLength(), getUniversalID(),
-				getSourceArchive(), getLastChangeTime(), getLastChangeTimeInSourceArchive(), dtm);
-		enumDataType.setDescription(getDescription());
-		enumDataType.replaceWith(this);
-		return enumDataType;
+		try (Closeable _ = lock.read()) {
+			EnumDataType enumDataType = new EnumDataType(getCategoryPath(), getName(), getLength(),
+				getUniversalID(), getSourceArchive(), getLastChangeTime(),
+				getLastChangeTimeInSourceArchive(), dtm);
+			enumDataType.setDescription(getDescription());
+			enumDataType.replaceWith(this);
+			return enumDataType;
+		}
 	}
 
 	@Override
